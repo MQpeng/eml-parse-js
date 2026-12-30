@@ -73,7 +73,7 @@ export const GB2312UTF8 = {
 		let retV = 0;
 		if (s.length == 4) {
 			for (let i = 0; i < 4; i++) {
-				retV += eval(s.charAt(i)) * Math.pow(2, 3 - i);
+				retV += parseInt(s.charAt(i), 10) * Math.pow(2, 3 - i);
 			}
 			return retV;
 		}
@@ -91,7 +91,7 @@ export const GB2312UTF8 = {
 			let sss = '0123456789ABCDEF';
 			for (let i = 0; i < 3; i++) {
 				retS += '%';
-				ss = tempS.substring(i * 8, (eval(i.toString()) + 1) * 8);
+				ss = tempS.substring(i * 8, (i + 1) * 8);
 				retS += sss.charAt(this.Dig2Dec(ss.substring(0, 4)));
 				retS += sss.charAt(this.Dig2Dec(ss.substring(4, 8)));
 			}
@@ -123,7 +123,7 @@ export const GB2312UTF8 = {
 		for (let i = 0; i < s.length; i++) {
 			c = s.charAt(i);
 			n = ss.indexOf(c);
-			digS += this.Dec2Dig(eval(n.toString()));
+			digS += this.Dec2Dig(n);
 		}
 		return digS;
 	},

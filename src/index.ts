@@ -724,7 +724,14 @@ function read(
 			content = decode(content as Uint8Array, charset);
 		}
 
-		if (!contentDisposition && contentType && contentType.indexOf('text/html') >= 0) {
+		const isInlineWithoutFilename =
+			typeof contentDisposition === 'string' &&
+			/^\s*inline(?:\s*;|\s*$)/i.test(contentDisposition) &&
+			!/;\s*filename\*?\s*=/i.test(contentDisposition) &&
+			(!contentType || !/;\s*name\*?\s*=/i.test(contentType));
+		const isBodyDisposition = !contentDisposition || isInlineWithoutFilename;
+
+		if (isBodyDisposition && contentType && contentType.indexOf('text/html') >= 0) {
 			if (typeof content !== 'string') {
 				content = decode(content as Uint8Array, charset);
 			}
@@ -765,7 +772,7 @@ function read(
 				'Content-Transfer-Encoding': encoding || '',
 			};
 			// self boundary Not used at conversion
-		} else if (!contentDisposition && contentType && contentType.indexOf('text/plain') >= 0) {
+		} else if (isBodyDisposition && contentType && contentType.indexOf('text/plain') >= 0) {
 			if (typeof content !== 'string') {
 				content = decode(content as Uint8Array, charset);
 			}

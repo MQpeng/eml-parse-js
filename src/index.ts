@@ -728,10 +728,9 @@ function read(
 			if (typeof content !== 'string') {
 				content = decode(content as Uint8Array, charset);
 			}
-			// Preserve line breaks; only decode HTML entity &quot; and normalize CRLF to \n for consistency.
-			let htmlContent = (content as string)
-				.replace(/&quot;/g, '"')
-				.replace(/\r\n/g, '\n');
+			// Preserve line breaks and HTML entities (e.g. &quot; inside attribute values);
+			// only normalize CRLF to \n for consistency.
+			let htmlContent = (content as string).replace(/\r\n/g, '\n');
 			// Attempt base64 decode only when header says base64 OR strong heuristic passes.
 			try {
 				if (encoding === 'base64') {

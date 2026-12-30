@@ -149,6 +149,74 @@ function decodeJoint(str: string) {
 }
 
 /**
+ * Decodes RFC 2047 encoded words in a string, collapsing whitespace between adjacent encoded words
+ * (RFC 2047 §6.2).
+ * @param {String} str
+ * @returns {String}
+ */
+function decodeMimeWords(str: string): string {
+	if (!str) {
+		return '';
+	}
+	const encodedWordRegex = /=\?([^?]+)\?(B|Q)\?(.+?)\?=/gi;
+	return str
+		.replace(/\?=\s+(?==\?)/g, '?=')
+		.replace(encodedWordRegex, (match) => decodeJoint(match))
+		.replace(/\r?\n/g, '');
+}
+
+/**
+ * Extracts and decodes an attachment filename from a Content-Disposition or Content-Type header.
+ * Supports plain values, RFC 2047 (single and multipart) encoded words, and RFC 2231 parameters.
+ * @param {String} headerValue
+ * @returns {String}
+ */
+function extractAttachmentName(headerValue: string): string {
+	const normalized = headerValue.replace(/\r?\n/g, ' ');
+	const params = normalized.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+	const rfc2231Parts: { index: number; encoded: boolean; value: string }[] = [];
+	let plainName = '';
+
+	for (const param of params) {
+		const extMatch = /^\s*(?:file)?name\*(\d+)?(\*)?\s*=\s*(?:"([^"]*)"|(.+?))\s*$/i.exec(param);
+		if (extMatch) {
+			const index = extMatch[1] ? parseInt(extMatch[1], 10) : 0;
+			const encoded = Boolean(extMatch[2]) || !extMatch[1];
+			const rawValue = (extMatch[3] ?? extMatch[4] ?? '').trim();
+			rfc2231Parts.push({ index, encoded, value: rawValue });
+			continue;
+		}
+		const plainMatch = /^\s*(?:file)?name\s*=\s*(?:"([^"]*)"|(.+?))\s*$/i.exec(param);
+		if (plainMatch) {
+			plainName = plainMatch[1] ?? plainMatch[2] ?? '';
+		}
+	}
+
+	if (rfc2231Parts.length > 0) {
+		rfc2231Parts.sort((a, b) => a.index - b.index);
+		const hasEncoded = rfc2231Parts.some((p) => p.encoded);
+		let combined = '';
+		for (let i = 0; i < rfc2231Parts.length; i++) {
+			let segment = rfc2231Parts[i].value;
+			if (i === 0 && rfc2231Parts[i].encoded) {
+				segment = segment.replace(/^[^']*'[^']*'/, '');
+			}
+			combined += segment;
+		}
+		if (hasEncoded) {
+			try {
+				return decodeURIComponent(combined);
+			} catch {
+				return combined;
+			}
+		}
+		return combined;
+	}
+
+	return plainName ? decodeMimeWords(plainName) : '';
+}
+
+/**
  * decode section
  * @param {String} str
  * @returns {String}
@@ -800,27 +868,18 @@ function read(
 
 			const NameContainer = ['Content-Disposition', 'Content-Type', 'Content-type'];
 
-			let result_name;
+			let result_name = '';
 			for (const key of NameContainer) {
-				const name: string = headers[key];
-				if (name) {
-					result_name = name
-						.replace(/(\s|'|utf-8|\*[0-9]\*)/g, '')
-						.split(';')
-						.map((v) => /name[\*]?="?(.+?)"?$/gi.exec(v))
-						.reduce((a, b) => {
-							if (b && b[1]) {
-								a += b[1];
-							}
-							return a;
-						}, '');
+				const headerVal: string = headers[key];
+				if (headerVal) {
+					result_name = extractAttachmentName(headerVal);
 					if (result_name) {
 						break;
 					}
 				}
 			}
 			if (result_name) {
-				attachment.name = decodeURI(result_name);
+				attachment.name = result_name;
 			}
 
 			const ct = headers['Content-Type'] || headers['Content-type'];

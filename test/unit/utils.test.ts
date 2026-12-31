@@ -11,6 +11,15 @@ describe('utils', () => {
 		it('extracts boundary without quotes and trailing params', () => {
 			expect(getBoundary('multipart/alternative; boundary=XYZ; charset=utf-8')).to.equal('XYZ');
 		});
+		it('handles mixed case, folded whitespace and quoted semicolons', () => {
+			expect(getBoundary('multipart/mixed;\r\n BOUNDARY="abc;def"  ')).to.equal('abc;def');
+			expect(getBoundary("multipart/mixed; BoUnDaRy = 'abc'; charset=utf-8")).to.equal('abc');
+		});
+		it('only reads the boundary parameter', () => {
+			expect(getBoundary('multipart/mixed; name="x;boundary=fake"; boundary=real')).to.equal('real');
+			expect(getBoundary('multipart/mixed; myboundary=abc')).to.equal(undefined);
+			expect(getBoundary('multipart/mixed; boundary=""')).to.equal(undefined);
+		});
 		it('returns undefined when not present', () => {
 			expect(getBoundary('text/plain; charset=utf-8')).to.equal(undefined);
 		});

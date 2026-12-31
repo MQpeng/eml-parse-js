@@ -5,8 +5,14 @@ import { decode } from './charset';
  * @param contentType - string
  */
 export function getBoundary(contentType: string) {
-	const match = /(?:B|b)oundary=(?:'|")?(.+?)(?:'|")?(\s*;[\s\S]*)?$/g.exec(contentType);
-	return match ? match[1] : undefined;
+	// Skip quoted values of other parameters, which may contain semicolons.
+	const parameter = /"(?:\\.|[^"\\])*"|(?:^|;)\s*boundary\s*=\s*(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([^;\s"']+))/gi;
+	let match;
+	while ((match = parameter.exec(contentType))) {
+		if (match[0].startsWith('"')) continue;
+		return (match[1] ?? match[2] ?? match[3]) || undefined;
+	}
+	return undefined;
 }
 //Gets the character encoding name for iconv, e.g. 'iso-8859-2' -> 'iso88592'
 export function getCharsetName(charset: string) {

@@ -337,6 +337,91 @@ function parseRecursive(lines: string[], start: number, parent: any, options: Op
 		delete boundary.lines;
 	}
 
+	function enterBody(fromBlankLine: boolean, index: number): void {
+		insideBody = true;
+
+		//Expected boundary
+		let ct = parent.headers['Content-Type'] || parent.headers['Content-type'];
+		if (!ct) {
+			if (!fromBlankLine) {
+				return;
+			}
+			if (checkedForCt) {
+				insideBody = !ctInBody;
+			} else {
+				checkedForCt = true;
+				const lineClone = Array.from(lines);
+				const string = lineClone.splice(index).join('\r\n');
+				const trimmedStrin = string.trim();
+				if (trimmedStrin.indexOf('Content-Type') === 0 || trimmedStrin.indexOf('Content-type') === 0) {
+					insideBody = false;
+					ctInBody = true;
+				} else {
+					console.warn('Warning: undefined Content-Type');
+				}
+			}
+		} else if (/^multipart\//g.test(ct)) {
+			let b = getBoundary(ct);
+			if (b && b.length) {
+				findBoundary = b;
+				isMultipart = true;
+				parent.body = [];
+			} else {
+				if (verbose) {
+					console.warn('Multipart without boundary! ' + ct.replace(/\r?\n/g, ' '));
+				}
+			}
+		}
+	}
+
+	//Returns true when the line-based scan can stop (non-multipart body consumed).
+	function handleBodyLine(line: string, i: number): boolean {
+		//Multipart body
+		if (isMultipart) {
+			//Search for boundary start
+
+			//Updated on 2019-10-12: A line before the boundary marker is not required to be an empty line
+			//if (lines[i - 1] == "" && line.indexOf("--" + findBoundary) == 0 && !/\-\-(\r?\n)?$/g.test(line)) {
+			if (line.indexOf('--' + findBoundary) == 0 && line.indexOf('--' + findBoundary + '--') !== 0) {
+				insideBoundary = true;
+
+				//Complete the previous boundary
+				if (boundary && boundary.lines) {
+					complete(boundary);
+				}
+
+				//Start a new boundary
+				let match = /^\-\-([^\r\n]+)(\r?\n)?$/g.exec(line) as RegExpExecArray;
+				boundary = { boundary: match[1], lines: [] as any[] };
+				parent.body.push(boundary);
+
+				if (verbose) {
+					console.log('Found boundary: ' + boundary.boundary);
+				}
+
+				return false;
+			}
+
+			if (insideBoundary) {
+				//Search for boundary end
+				if (boundary?.boundary && lines[i - 1] == '' && line.indexOf('--' + findBoundary + '--') == 0) {
+					insideBoundary = false;
+					complete(boundary);
+					return false;
+				}
+				if (boundary?.boundary && line.indexOf('--' + findBoundary + '--') == 0) {
+					return false;
+				}
+				boundary?.lines.push(line);
+			}
+		} else {
+			//Solid string body
+			parent.body = lines.splice(i).join('\r\n');
+			return true;
+		}
+		return false;
+	}
+
 	//Read line by line
 	for (let i = start; i < lines.length; i++) {
 		let line = lines[i];
@@ -345,40 +430,10 @@ function parseRecursive(lines: string[], start: number, parent: any, options: Op
 		if (!insideBody) {
 			//Search for empty line
 			if (line == '') {
-				insideBody = true;
+				enterBody(true, i);
 
 				if (options && options.headersOnly) {
 					break;
-				}
-
-				//Expected boundary
-				let ct = parent.headers['Content-Type'] || parent.headers['Content-type'];
-				if (!ct) {
-					if (checkedForCt) {
-						insideBody = !ctInBody;
-					} else {
-						checkedForCt = true;
-						const lineClone = Array.from(lines);
-						const string = lineClone.splice(i).join('\r\n');
-						const trimmedStrin = string.trim();
-						if (trimmedStrin.indexOf('Content-Type') === 0 || trimmedStrin.indexOf('Content-type') === 0) {
-							insideBody = false;
-							ctInBody = true;
-						} else {
-							console.warn('Warning: undefined Content-Type');
-						}
-					}
-				} else if (/^multipart\//g.test(ct)) {
-					let b = getBoundary(ct);
-					if (b && b.length) {
-						findBoundary = b;
-						isMultipart = true;
-						parent.body = [];
-					} else {
-						if (verbose) {
-							console.warn('Multipart without boundary! ' + ct.replace(/\r?\n/g, ' '));
-						}
-					}
 				}
 
 				continue;
@@ -413,50 +468,26 @@ function parseRecursive(lines: string[], start: number, parent: any, options: Op
 				}
 				continue;
 			}
+
+			// Some senders omit the blank line separating headers from the body
+			// (e.g. a multipart boundary or plain text directly after the last
+			// header). Once at least one header has been parsed, treat the first
+			// non-empty non-header line as the start of the body instead of
+			// silently dropping it.
+			if (lastHeaderName !== '') {
+				enterBody(false, i);
+
+				if (options && options.headersOnly) {
+					break;
+				}
+				if (handleBodyLine(line, i)) {
+					break;
+				}
+			}
 		}
 		//Body
 		else {
-			//Multipart body
-			if (isMultipart) {
-				//Search for boundary start
-
-				//Updated on 2019-10-12: A line before the boundary marker is not required to be an empty line
-				//if (lines[i - 1] == "" && line.indexOf("--" + findBoundary) == 0 && !/\-\-(\r?\n)?$/g.test(line)) {
-				if (line.indexOf('--' + findBoundary) == 0 && line.indexOf('--' + findBoundary + '--') !== 0) {
-					insideBoundary = true;
-
-					//Complete the previous boundary
-					if (boundary && boundary.lines) {
-						complete(boundary);
-					}
-
-					//Start a new boundary
-					let match = /^\-\-([^\r\n]+)(\r?\n)?$/g.exec(line) as RegExpExecArray;
-					boundary = { boundary: match[1], lines: [] as any[] };
-					parent.body.push(boundary);
-
-					if (verbose) {
-						console.log('Found boundary: ' + boundary.boundary);
-					}
-
-					continue;
-				}
-
-				if (insideBoundary) {
-					//Search for boundary end
-					if (boundary?.boundary && lines[i - 1] == '' && line.indexOf('--' + findBoundary + '--') == 0) {
-						insideBoundary = false;
-						complete(boundary);
-						continue;
-					}
-					if (boundary?.boundary && line.indexOf('--' + findBoundary + '--') == 0) {
-						continue;
-					}
-					boundary?.lines.push(line);
-				}
-			} else {
-				//Solid string body
-				parent.body = lines.splice(i).join('\r\n');
+			if (handleBodyLine(line, i)) {
 				break;
 			}
 		}
